@@ -42,6 +42,14 @@ def file_label(path):
             return b[: -len(ext)]
     return b
 
+
+def auto_group(label):
+    """Default sample name for a file: its first underscore-token.
+
+    e.g. ``data_2024_C`` -> ``data``, ``TTbar_2025_inclusive`` -> ``TTbar``.
+    """
+    return label.split("_")[0] if label else label
+
 st.set_page_config(page_title="viewhists", layout="wide")
 
 
@@ -184,7 +192,19 @@ with c1:
 if dropped:
     c2.caption(f"{len(dropped)} key(s) not common to all files were hidden.")
 
-axes = manifests[0][key]["axes"]
+# Merge axis info across selected files so categorical dropdowns show the *union*
+# of categories (e.g. data may only have systematic=nominal while MC has many).
+axes = [dict(a) for a in manifests[0][key]["axes"]]
+for i, a in enumerate(axes):
+    if a["categorical"]:
+        cats = list(a["categories"])
+        seen = set(cats)
+        for man in manifests[1:]:
+            for c in man[key]["axes"][i]["categories"]:
+                if c not in seen:
+                    seen.add(c)
+                    cats.append(c)
+        a["categories"] = cats
 ax_names = [a["name"] or f"axis{i}" for i, a in enumerate(axes)]
 cont = [a for a in axes if not a["categorical"]]
 
@@ -218,11 +238,15 @@ with st.expander("Axis selections (slice / integrate the other axes)", expanded=
             continue
         if a["categorical"]:
             opts = ["∑ all"] + a["categories"]
-            choice = st.selectbox(f"`{name}`", opts, key=f"red::{key}::{name}")
+            # Default to "nominal" where it exists (systematic axes) so data/MC
+            # plots aren't summed over up/down variations; ∑ all elsewhere.
+            default_idx = opts.index("nominal") if "nominal" in a["categories"] else 0
+            choice = st.selectbox(f"`{name}`", opts, index=default_idx,
+                                  key=f"red::{key}::{name}")
             if choice == "∑ all":
                 reductions[name] = ("sum",)
             else:
-                reductions[name] = ("cat", a["categories"].index(choice))
+                reductions[name] = ("cat", choice)  # resolved by value per-file
         else:
             lo, hi = a["lo"], a["hi"]
             rng = st.slider(
@@ -248,6 +272,33 @@ errors = opt[4].checkbox("Stat. errors", value=True)
 cms = opt[5].checkbox("CMS style", value=True)
 dark = opt[6].checkbox("Dark mode", value=True)
 rebin = st.slider("Rebin factor", 1, 10, 1) if plot_type == "1D" else 1
+
+# --- Sample grouping: sum files within a group, overlay one curve per group ---
+# e.g. all `data_*` -> one summed "data" curve, `TTbar_*` kept as its own curve.
+group_mode = st.checkbox(
+    "Group files into samples (sum within each group, overlay the groups)",
+    help="Edit the auto-assigned group names below; files sharing a name are summed.",
+)
+groups = None
+if group_mode:
+    import pandas as pd
+    df = pd.DataFrame({
+        "file": [os.path.basename(p) for p in selected],
+        "group": [auto_group(file_label(p)) for p in selected],
+    })
+    ed = st.data_editor(
+        df, hide_index=True,
+        key="groups::" + "|".join(sorted(os.path.basename(p) for p in selected)),
+        column_config={
+            "file": st.column_config.TextColumn("file", disabled=True),
+            "group": st.column_config.TextColumn("sample group (editable)"),
+        },
+    )
+    groups = {}
+    for p, g in zip(selected, ed["group"].tolist()):
+        groups.setdefault((str(g).strip() or "ungrouped"), []).append(p)
+    st.caption("Groups → " + " · ".join(
+        f"**{g}** ({len(ps)} file{'s' if len(ps) > 1 else ''})" for g, ps in groups.items()))
 
 
 def apply_rebin(h1, n):
@@ -396,24 +447,51 @@ with st.expander("Plot modifiers — x-range & annotation (optional)"):
 # Build curves / render
 # --------------------------------------------------------------------------- #
 st.subheader("Plot")
+
+
+def reduced_for(paths, keep_axes):
+    """Sum the given files for `key`, then reduce to the kept axes."""
+    h = summed(paths, [mtime(p) for p in paths], key)
+    return vhcore.reduce_hist(h, keep_axes, reductions)
+
+
 try:
     if plot_type == "2D":
-        h = summed(selected, mtimes, key)
-        red = vhcore.reduce_hist(h, keep, reductions)
-        st.pyplot(plot_2d(red, f"{key} — sum of {len(selected)} file(s)"))
-        st.caption("2-D view shows the **sum** of the selected files.")
+        if group_mode and groups:
+            gsel = st.selectbox("Show 2-D for group", list(groups.keys()))
+            paths = groups[gsel]
+            st.pyplot(plot_2d(reduced_for(paths, keep), f"{key} — {gsel}"))
+            st.caption(f"2-D view: **{gsel}** (sum of {len(paths)} file(s)).")
+        else:
+            st.pyplot(plot_2d(reduced_for(selected, keep),
+                              f"{key} — sum of {len(selected)} file(s)"))
+            st.caption("2-D view shows the **sum** of the selected files.")
         fig_for_dl = None
     else:
-        curves = []
-        if overlay:
-            for p, m in zip(selected, mtimes):
-                h = one_hist(p, m, key)
-                curves.append((file_label(p), vhcore.reduce_hist(h, keep, reductions)))
-        if show_sum and len(selected) >= 1:
-            hs = summed(selected, mtimes, key)
-            curves.append((f"Σ sum ({len(selected)})", vhcore.reduce_hist(hs, keep, reductions)))
+        curves, skipped = [], []
+
+        def add_curve(label, paths):
+            try:
+                curves.append((label, reduced_for(paths, keep)))
+            except Exception as e:  # e.g. category missing in these files
+                skipped.append((label, str(e)))
+
+        if group_mode and groups:
+            for gname, gpaths in groups.items():
+                add_curve(gname, gpaths)
+            if show_sum:
+                add_curve(f"Σ all ({len(selected)})", selected)
+        else:
+            if overlay:
+                for p in selected:
+                    add_curve(file_label(p), [p])
+            if show_sum and len(selected) >= 1:
+                add_curve(f"Σ sum ({len(selected)})", selected)
+
+        for label, msg in skipped:
+            st.warning(f"Skipped **{label}** — {msg}")
         if not curves:
-            st.warning("Enable 'Overlay files' and/or 'Show sum' to draw something.")
+            st.warning("Nothing to draw — enable overlay/sum, or define a group.")
             st.stop()
         fig = plot_1d(curves)
         st.pyplot(fig)

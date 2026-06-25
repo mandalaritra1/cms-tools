@@ -145,6 +145,10 @@ def reduce_hist(h: "hist.Hist", keep: list[str], reductions: dict[str, tuple]):
       ("sum",)              integrate the whole axis out
       ("cat", idx)          pick categorical bin at positional index ``idx``
       ("range", lo, hi)     integrate the continuous window [lo, hi)
+
+    Categorical picks are resolved by *value* against this histogram's own axis,
+    so heterogeneous files (e.g. data with only ``systematic=nominal`` vs. MC
+    with many) each map the choice correctly — or raise KeyError if absent.
     """
     sel: dict[str, Any] = {}
     for name, spec in reductions.items():
@@ -152,7 +156,11 @@ def reduce_hist(h: "hist.Hist", keep: list[str], reductions: dict[str, tuple]):
         if kind == "sum":
             sel[name] = sum
         elif kind == "cat":
-            sel[name] = int(spec[1])
+            cats = [str(c) for c in h.axes[name]]
+            value = str(spec[1])
+            if value not in cats:
+                raise KeyError(f"category {value!r} not in axis {name!r} of this histogram")
+            sel[name] = cats.index(value)
         elif kind == "range":
             sel[name] = slice(hist.loc(spec[1]), hist.loc(spec[2]), sum)
         else:

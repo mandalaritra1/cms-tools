@@ -61,6 +61,12 @@ streamlit run viewhists/app.py -- file1.coffea file2.coffea
 - **Histogram** — the dropdown lists keys present in *every* selected file (so a
   sum is always valid). Non-`hist` keys (cutflows, metadata, …) are previewed in
   an expander at the bottom.
+- **Sample grouping** (checkbox) — for data-vs-MC style plots: assign each file a
+  *group* name (auto-filled from the filename's first token, e.g. `data_*` →
+  `data`, `TTbar_*` → `TTbar`) in a small editable table. Files sharing a group
+  are **summed** into one curve; each group is overlaid separately. So you get
+  all your data eras summed while every MC sample stays its own curve. Edit a row
+  to split or merge groups however you like.
 - **Axes** — pick the X axis (and Y for a 2-D view). Every *other* axis gets a
   control: categorical axes (e.g. `systematic`, `anacat`) get a selectbox with a
   `∑ all` option; continuous axes get a range slider that integrates the chosen
