@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""viewhists — open a local Streamlit viewer for coffea/pkl hist files.
+
+Usage:
+  viewhists data*.coffea          # files (your shell expands the glob)
+  viewhists /path/to/outputs/     # a folder -> all *.coffea / *.pkl in it
+  viewhists                       # *.coffea / *.pkl in the current folder
+  viewhists --starred             # your saved ★ set (from inside the app)
+
+Ctrl-C in the terminal closes it. This just resolves the paths and hands them
+to `streamlit run app.py -- <files>`; it uses the *current* python, so run it
+inside the environment that has coffea + streamlit installed.
+"""
+import glob
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+APP = os.path.join(HERE, "app.py")
+STARS = os.path.expanduser("~/.config/viewhists/stars.json")
+EXTS = (".coffea", ".pkl", ".pickle", ".pkl.gz")
+
+
+def expand(arg):
+    """Turn one CLI arg into a list of existing files."""
+    arg = os.path.expanduser(arg)
+    if os.path.isdir(arg):
+        out = []
+        for name in sorted(os.listdir(arg)):
+            if name.endswith(EXTS):
+                out.append(os.path.join(arg, name))
+        return out
+    if any(c in arg for c in "*?[") and not os.path.exists(arg):
+        return sorted(glob.glob(arg))
+    return [arg] if os.path.exists(arg) else []
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+
+    files = []
+    if args and args[0] in ("--starred", "-s"):
+        try:
+            with open(STARS) as f:
+                files = [p for p in json.load(f) if os.path.exists(p)]
+        except (OSError, ValueError):
+            files = []
+        if not files:
+            print("No starred files saved yet (star some inside the app).",
+                  file=sys.stderr)
+    elif args:
+        for a in args:
+            files += expand(a)
+    else:
+        for ext in EXTS:
+            files += glob.glob(f"*{ext}")
+
+    # de-dup, absolutise, keep order
+    seen, resolved = set(), []
+    for p in files:
+        ap = os.path.abspath(p)
+        if ap not in seen:
+            seen.add(ap)
+            resolved.append(ap)
+
+    if not resolved:
+        print("viewhists: no coffea/pkl files found. Pass files, a folder, "
+              "or run inside a folder with *.coffea files.", file=sys.stderr)
+
+    env = dict(os.environ, VIEWHISTS_CWD=os.getcwd())
+    cmd = [sys.executable, "-m", "streamlit", "run", APP,
+           "--server.headless", "false", "--", *resolved]
+    try:
+        return subprocess.call(cmd, env=env)
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

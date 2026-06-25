@@ -1,0 +1,10 @@
+streamlit>=1.30
+hist
+mplhep
+matplotlib
+numpy
+lz4
+cloudpickle
+# coffea is only needed to *unpickle* objects that reference coffea classes
+# (most analysis outputs do). If your files unpickle without it, you can skip it.
+coffea

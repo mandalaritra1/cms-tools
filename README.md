@@ -13,6 +13,7 @@ own self-contained directory so this repo can be dropped into any analysis as a
 | feature | what it does |
 |---------|--------------|
 | [`coffea_casa/`](coffea_casa/) | Drive [coffea-casa](https://coffea.casa) from a plain terminal via a JupyterHub API token — read files (Contents API) and run code (kernel websocket), no SSH or browser. Launch long jobs that outlive the kernel. |
+| [`viewhists/`](viewhists/) | Local Streamlit viewer for `.coffea`/`.pkl` files of `hist` objects — `viewhists data*.coffea` to slice/integrate axes down to 1-D/2-D, overlay files, and view their sum. Memory-conscious for large files. |
 
 ## Use as a submodule
 
